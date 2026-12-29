@@ -1,7 +1,11 @@
 {
   "name": "juror-ai",
-  "version": "1.4.1",
+  "version": "1.4.8",
   "description": "Multi-model PR review that shows you the bill. Duplicate findings collapse into one, with optional agreement filtering.",
+  "homepage": "https://juror.dev",
+  "bugs": {
+    "url": "https://github.com/Juror-AI/juror/issues"
+  },
   "license": "MIT",
   "type": "module",
   "bin": {
@@ -25,12 +29,20 @@
     "check:compatibility": "node scripts/render-compatibility.mjs --check",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "check:secure-refs": "node scripts/check-action-pins.mjs",
-    "test": "vitest run",
-    "test:watch": "vitest",
-    "juror": "node --experimental-strip-types src/cli.ts"
+    "test": "vitest run --dir test",
+    "test:watch": "vitest --dir test",
+    "juror": "node --experimental-strip-types src/cli.ts",
+    "cloud:dev": "npm --prefix cloud run dev",
+    "cloud:build": "npm --prefix cloud run build",
+    "cloud:typecheck": "npm --prefix cloud run typecheck && npm --prefix cloud run typecheck:worker",
+    "cloud:test": "npm --prefix cloud test"
   },
   "dependencies": {
-    "yaml": "^2.6.1"
+    "@modelcontextprotocol/sdk": "1.30.0",
+    "playwright": "1.62.1",
+    "undici": "6.28.0",
+    "yaml": "^2.6.1",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "^22.10.0",
@@ -43,7 +55,14 @@
     "github-action",
     "llm",
     "ai-review",
-    "consensus"
+    "consensus",
+    "mcp",
+    "model-context-protocol",
+    "ai-agent",
+    "agent-tools",
+    "chatgpt",
+    "codex",
+    "github-pr-review"
   ],
   "repository": {
     "type": "git",

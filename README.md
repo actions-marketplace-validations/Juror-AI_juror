@@ -12,6 +12,120 @@
 
 </div>
 
+**Juror is a GitHub Action that asks several frontier models to review each pull request in
+parallel. It combines duplicate findings into one report and posts the review, merge score, and
+cost receipt back to GitHub.**
+
+## Juror Cloud
+
+This repository also contains [`cloud/`](cloud/), a deployable hosted companion with GitHub and Google sign-in, GitHub App automation, a lean findings and run inbox, isolated Cloudflare Sandbox execution, post-merge staging QA, and transparent Stripe metered billing. The open-source Action and CLI remain independently usable, while repositories connected to Cloud use hosted execution exclusively.
+
+See the [Juror Cloud deployment guide](cloud/README.md) for the GitHub App permissions, Cloudflare resources, secrets, billing meter, and verification commands.
+
+## ChatGPT, Codex, and MCP
+
+Juror Cloud is also available as a remote, OAuth-protected Streamable HTTP MCP server at `https://app.juror.dev/mcp`. Add that URL in an MCP-compatible client, sign in with your Juror Cloud account, list your workspaces first, and then inspect concise review summaries.
+
+The integration is intentionally narrower than the GitHub Action and local CLI:
+
+- **Juror Cloud MCP / Plugin** — inspects workspace-scoped findings and hosted runs. It can prepare and, after explicit user confirmation, start or rerun an existing hosted Juror Cloud review. It never accesses arbitrary local repositories or returns raw diffs, full reports, artifacts, screenshots, credentials, or prompt text.
+- **Juror Cloud** — the hosted service that owns workspace membership, GitHub App access, isolated execution, retention, and billing.
+- **GitHub Action and CLI** — run from your repository or local environment using the configuration you control. Do not run the hosted service alongside a Juror GitHub Action for the same repository.
+
+Starter prompts:
+
+- “Show my Juror workspaces and review findings.”
+- “Summarize open P0 and P1 Juror findings in this workspace.”
+- “Prepare a hosted review for this open PR; show me the SHA and cost warning before starting.”
+
+The canonical registry metadata is [`registry/server.json`](registry/server.json). See the [directory submission record](docs/mcp-directory-submissions.md) for publication status and the required external verification steps.
+
+## Add Juror to your repository
+
+Start from the [Juror AI listing in GitHub Marketplace](https://github.com/marketplace/actions/juror-ai):
+click **Use latest version** to add it to a workflow. If you prefer to add it directly, create
+`.github/workflows/juror.yml` with this ready-to-run workflow:
+
+```yaml
+name: Juror
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: juror-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  review:
+    # Provider secrets are never exposed to code from forks.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - uses: juror-ai/juror@178a16d6fa3a1b868094bc4236d42fb8e442ea6a # v1.3.3
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+        env:
+          JUROR_OPENAI_API_KEY: ${{ secrets.JUROR_OPENAI_API_KEY }}
+          JUROR_FIREWORKS_API_KEY: ${{ secrets.JUROR_FIREWORKS_API_KEY }}
+```
+
+Then add at least one provider key in **Settings → Secrets and variables → Actions**. One key
+starts a review; adding a second provider makes the default `fast` preset a cross-model jury:
+
+```bash
+gh secret set JUROR_OPENAI_API_KEY
+gh secret set JUROR_FIREWORKS_API_KEY
+```
+
+Commit the workflow and open a pull request. Juror immediately posts a sticky *Juror is
+reviewing…* comment, then replaces it with the findings, merge score, and bill. Every Action
+input besides `github-token` is optional; see [`action.yml`](action.yml) for `preset`, `models`,
+`config`, `cost-target-usd`, `post`, and `pr-number`.
+
+The example pins both Actions to immutable commits. The Marketplace's generated snippet is a
+convenient starting point; use an immutable SHA in the committed workflow to keep the reviewed
+Action version fixed.
+
+<details><summary><b>Prefer a guided CLI setup or a local review?</b></summary><br>
+
+The CLI can generate the same SHA-pinned workflow, inspect the plan first, and optionally upload
+provider keys through the GitHub CLI:
+
+```bash
+export JUROR_OPENAI_API_KEY=…
+npx juror-ai init --set-secrets
+
+# Or inspect the planned workflow and secrets without changing anything.
+npx juror-ai init --dry-run
+```
+
+To review an existing pull request locally without creating a workflow:
+
+```bash
+npx juror-ai review --pr 1234 --repo owner/name          # prints to your terminal
+npx juror-ai review --pr 1234 --repo owner/name --post   # also posts the review
+```
+
+The optional `starter` preset uses one `JUROR_OPENROUTER_API_KEY` to reach two model families:
+
+```bash
+npx juror-ai init --preset starter --set-secrets
+```
+
+</details>
+
+---
+
 > ### Benchmark evidence: Juror Fast found 4× more adjudicated P0–P2 defects than Greptile
 >
 > On the bundled production-PR seed, Juror Fast found **4/6 (66.7%)** P0–P2 defects at
@@ -27,88 +141,55 @@
 > [methodology](docs/benchmarking.md), or reproduce it with
 > `juror benchmark --file benchmarks/platform-10359.json`.
 
-```
-npx juror-ai review --pr 1234
-```
+### Optional post-merge browser QA
 
-**N frontier models review your PR in parallel, each through its own native agent
-harness. Reports about the same defect collapse into one. Every review prints its own
-receipt.**
-
----
-
-## Add it to your repo
-
-No app to install, no account to create, no repository index to build. Put at least one
-provider key in your environment or an untracked `.env`, then run:
+Juror can also watch merged pull requests, plan affected user journeys, and exercise the live
+staging or branch deployment through Playwright with structured evidence and, for runs without
+authentication or supplied browser state, videos. Authenticated runs still interact with the
+product and evaluate plan-bound checkpoints, but each admitted page-dependent browser call returns the
+same sealed acknowledgement and completed-attempt outcomes stay hidden from the model:
 
 ```bash
-export JUROR_OPENAI_API_KEY=…
-npx juror-ai init --set-secrets
+npx juror-ai init --qa --set-secrets --target-url https://staging.example.com
 ```
 
-`init` detects the GitHub repository and default branch, the current `.juror.yml`, GitHub CLI
-authentication, and which configured models can authenticate. It explains whether the result
-is a real multi-model jury or a single-model fallback before asking permission to upload any
-secret. Values travel to `gh secret set` over stdin; they are never printed or written into the
-workflow.
+For a product that exposes a fixed-identity synthetic support-session endpoint, Juror can mint a
+fresh, single-use login URL for every attempt through `qa.auth.session_bootstrap`. This v1 mode is
+restricted to the configured canonical staging origin: set `qa.target.preview_fallback: false`,
+and do not expect the session to follow a branch deployment with a different origin. Optional
+`qa.auth.browser_secret_headers` are injected only into requests to their exact configured origins,
+which supports a staging Cloudflare Access service token and a separate WAF header without exposing
+either credential to other hosts. All logical secrets remain inside `JUROR_QA_SECRETS_B64`;
+authenticated visual and trace evidence stays off and browser observations stay sealed.
 
-The generated `.github/workflows/juror.yml` pins Juror to the release's full commit SHA with a
-readable version comment. A content hash makes reruns idempotent: Juror refreshes an untouched
-generated workflow, but preserves any workflow you created or edited yourself.
+Use the fixed synthetic-session service, not an arbitrary-user testing-login bypass. The
+[post-merge QA quickstart](docs/2026-08-18-post-merge-qa-quickstart.md#staging-support-session-bootstrap)
+includes a generic staging example and the required gateway prerequisite.
 
-Want to inspect the complete plan without changing a file or secret?
+Repositories can also configure trusted `qa.testability.early_exit_paths` globs for paths that
+never justify browser QA. Juror returns a neutral, not-scored `no_testable_surface` result before
+deployment lookup, secret loading, model startup, or Playwright only when every path in the
+complete changed-file manifest matches. The default is empty because an infrastructure or docs
+tree can still affect a product in some repositories.
 
-```bash
-npx juror-ai init --dry-run
-```
+The target's exact origin is added to the browser allowlist automatically; repeat `--allow-origin`
+for any additional API origin the tested product needs. Without either target option, init writes a
+safely disabled QA policy and explains how to enable it. The released action verifies its container
+provenance before credential handoff. See the
+[post-merge QA quickstart](docs/2026-08-18-post-merge-qa-quickstart.md) for the fastest local loop,
+staging target setup, synthetic login credentials, and result meanings.
 
-Without `--set-secrets`, `init` creates only the workflow. You can manage credentials yourself:
-
-```bash
-gh secret set JUROR_OPENAI_API_KEY
-gh secret set JUROR_FIREWORKS_API_KEY   # gives the default fast preset a second model family
-```
-
-Issue Juror its **own** provider keys rather than reusing existing ones. Review spend then
-appears separately in provider billing, and you can rotate or cap it without touching anything
-else you run. The unprefixed names (`OPENAI_API_KEY`, …) still work locally as a fallback, so an
-existing install keeps running; a prefixed key wins when both are set.
-
-Any key used by the selected preset gets you a working review. Missing providers are skipped
-with a note in the receipt. The default `fast` preset becomes a cross-model jury when both
-OpenAI and Fireworks are available. Degrade, never pretend.
-
-Want to evaluate the two-family jury with one credential? The opt-in `starter` preset routes
-fixed OpenAI and DeepSeek model revisions through OpenRouter's OpenAI-compatible API:
-
-```bash
-export JUROR_OPENROUTER_API_KEY=…
-npx juror-ai init --preset starter --set-secrets
-```
-
-`starter` is intentionally not the default yet. It must meet the existing `fast` preset on the
-adjudicated seed and expanded corpus before the onboarding recommendation changes. Direct
-first-party OpenAI, Fireworks, Anthropic, and xAI credentials remain the higher-control path:
-they avoid an aggregator trust boundary and use each vendor's native agent harness.
-
-Open a pull request. Juror posts a sticky *Juror is reviewing…* comment right away,
-then replaces it in place with the findings, the merge score, and the bill.
-
-That's the whole setup — `.juror.yml` is optional, and every default is listed under
-[Configuration](#configuration).
-
-<details><summary><b>Want to try it on a real PR before committing a workflow file?</b></summary><br>
-
-Same binary, same code path, nothing posted unless you ask:
-
-```bash
-export JUROR_OPENAI_API_KEY=…
-npx juror-ai review --pr 1234 --repo owner/name          # prints to your terminal
-npx juror-ai review --pr 1234 --repo owner/name --post   # ...and posts it
-```
-
-</details>
+By default, a policy without a trusted reset hook runs navigation-only journeys. A change whose
+affected journey requires interaction is reported as blocked, not as having no browser surface.
+Reviewed policy can set `qa.sandbox.interaction_policy: read_only` to enable click, fill, press,
+select, and check while Juror blocks non-safe HTTP methods and outbound WebSocket messages after the
+first action. Persistent mutations still require a dedicated synthetic tenant and
+`qa.sandbox.reset`.
+Each checkpoint fixes its assertion kind and exact locator or URL matcher before the browser opens;
+authenticated or supplied-state scenarios always run a second sealed attempt, and the controller
+derives the result from its private ledger. The final report necessarily reveals one bounded
+pass/fail result per predeclared checkpoint, so connect QA only to a synthetic account and tenant
+containing no production data or other sensitive records.
 
 ---
 
@@ -223,11 +304,12 @@ leaving a spinner behind forever.
 
 ### GitHub Action
 
-Generate the SHA-pinned workflow with `npx juror-ai init`; the complete setup is in
-[Add it to your repo](#add-it-to-your-repo) above. Beyond
-`github-token`, every Action input is optional: `preset`, `models`, `config`,
-`cost-target-usd`, `post` (set `false` for a dry run), and `pr-number`. They are documented
-with their defaults in [`action.yml`](action.yml).
+Install from the [Juror AI GitHub Marketplace listing](https://github.com/marketplace/actions/juror-ai)
+or copy the [workflow above](#add-juror-to-your-repository). `npx juror-ai init` is an optional
+guided way to generate that workflow and set secrets; it is not required to use the Action.
+Beyond `github-token`, every Action input is optional: `preset`, `models`, `config`,
+`cost-target-usd`, `post` (set `false` for a dry run), and `pr-number`. They are documented with
+their defaults in [`action.yml`](action.yml).
 
 ### Locally
 
@@ -251,6 +333,7 @@ JUROR_OPENAI_API_KEY=…
 JUROR_FIREWORKS_API_KEY=…
 JUROR_XAI_API_KEY=…
 JUROR_OPENROUTER_API_KEY=…
+JUROR_SCALEWAY_API_KEY=…
 ```
 
 ---
@@ -273,17 +356,36 @@ file boundary without installing another executable.
 | `generic-openai` | *(in-process)* | any OpenAI-compatible endpoint | provider-reported when documented; otherwise estimated | path-confined tools |
 
 DeepSeek models use the DeepSeek-native CodeWhale harness so interleaved reasoning survives
-tool calls. To add **DeepSeek V4 Flash** on Fireworks to your jury:
+tool calls. To add **DeepSeek V4.1 Flash** on Fireworks to your jury:
 
 ```yaml
 models:
-  - id: deepseek-v4-flash-0731
+  - id: deepseek-v4.1-flash
     harness: deepseek
-    harness_model: accounts/fireworks/models/deepseek-v4-flash-0731
-    pricing_key: accounts/fireworks/models/deepseek-v4-flash-0731
+    harness_model: accounts/fireworks/models/deepseek-v4p1-flash
+    pricing_key: accounts/fireworks/models/deepseek-v4p1-flash
     secret: JUROR_FIREWORKS_API_KEY
     args: { reasoning_effort: high }
 ```
+
+Scaleway's European OpenAI-compatible endpoint is also built in as
+`scaleway-deepseek-v4-flash-0731`. It uses `JUROR_SCALEWAY_API_KEY`, the
+`deepseek-v4-flash-0731` model id, and `reasoning_effort: high`; select `ultra` or
+add this route to an explicit jury:
+
+```yaml
+models:
+  - id: scaleway-deepseek-v4-flash-0731
+    harness: generic-openai
+    secret: JUROR_SCALEWAY_API_KEY
+    base_url: https://api.scaleway.ai/v1
+    harness_model: deepseek-v4-flash-0731
+    pricing_key: scaleway/deepseek-v4-flash-0731
+    args: { reasoning_effort: high }
+```
+
+For a project-scoped or dedicated Scaleway deployment, replace `base_url` with its
+public endpoint URL; do not put credentials in that URL.
 
 ---
 
@@ -294,11 +396,11 @@ Juror ships five jury presets. Models whose provider key is unavailable are skip
 
 | Preset | Jury | Intended use |
 |---|---|---|
-| `starter` *(opt-in)* | GPT-5.6 Luna · DeepSeek V4 Flash through OpenRouter's confined generic harness | Two model families from one `JUROR_OPENROUTER_API_KEY`; awaiting benchmark promotion gate |
-| `fast` **(default)** | GPT-5.6 Luna via Codex/OpenAI (`low`) · DeepSeek V4 Flash via DeepSeek/Fireworks (`high`) | Lean two-model jury |
+| `starter` *(opt-in)* | GPT-6 Luna · DeepSeek V4.1 Flash through OpenRouter's confined generic harness | Two model families from one `JUROR_OPENROUTER_API_KEY`; awaiting benchmark promotion gate |
+| `fast` **(default)** | GPT-6 Luna via Codex/OpenAI (`low`) · DeepSeek V4.1 Flash via DeepSeek/Fireworks (`high`) | Lean two-model jury |
 | `balanced` | GPT-5.6 Terra via Codex/OpenAI (`max`) · Grok 4.5 via Grok Build/xAI (`high`) · Kimi K3 via Kimi Code/Fireworks (`max`) | Strong provider diversity without the full burn |
 | `high` | GPT-5.6 Sol via Codex/OpenAI (`high`) · Opus 5 via Claude Code/Anthropic · Grok 4.5 via Grok Build/xAI (`high`) | Higher-confidence frontier jury |
-| `ultra` | Every model from the other presets (seven total), using their higher reasoning settings | Maximum coverage; highest token and cost use |
+| `ultra` | Every built-in model (eight total), including DeepSeek V4 Flash through Scaleway | Maximum coverage; highest token and cost use |
 
 Select one in config, on the CLI, or in the Action:
 

@@ -6,6 +6,8 @@
  * developed and tested against each other without circular imports.
  */
 
+import type { QaConfig } from './qa/types.js';
+
 // ─────────────────────────────────────────────────────────────────────────────
 // Findings
 // ─────────────────────────────────────────────────────────────────────────────
@@ -161,6 +163,10 @@ export interface PricingEntry extends PricingTier {
   long_context?: PricingTier & { threshold_input_tokens: number; applies_to: 'entire_request' };
   source?: string;
   updated?: string;
+  /** Original provider currency when Juror's USD estimate uses a recorded FX rate. */
+  currency?: string;
+  usd_conversion_rate?: number;
+  conversion_source?: string;
 }
 
 export type PricingTable = Record<string, PricingEntry>;
@@ -457,6 +463,8 @@ export interface JurorConfig {
     cost_receipt: boolean;
     suppressed_findings: 'collapsed' | 'hidden' | 'inline';
   };
+  /** Opt-in post-merge browser QA. Disabled by default. */
+  qa: QaConfig;
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
